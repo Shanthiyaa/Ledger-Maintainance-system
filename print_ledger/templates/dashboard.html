@@ -1,0 +1,97 @@
+{% extends 'base.html' %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-title">Dashboard</div>
+    <div class="page-subtitle" id="dashMonth">Loading...</div>
+  </div>
+</div>
+
+<div class="stat-grid" id="statGrid">
+  <div class="stat-card green">
+    <div class="stat-label">Monthly Income</div>
+    <div class="stat-value green mono" id="sIncome">—</div>
+    <div class="stat-icon"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23,6 13.5,15.5 8.5,10.5 1,18"/><polyline points="17,6 23,6 23,12"/></svg></div>
+  </div>
+  <div class="stat-card red">
+    <div class="stat-label">Monthly Expenses</div>
+    <div class="stat-value red mono" id="sExpenses">—</div>
+    <div class="stat-icon"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg></div>
+  </div>
+  <div class="stat-card accent" id="profitCard">
+    <div class="stat-label">Net Profit</div>
+    <div class="stat-value mono" id="sProfit">—</div>
+    <div class="stat-icon"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 1 0 0 7h5a3.5 3.5 0 1 1 0 7H6"/></svg></div>
+  </div>
+  <div class="stat-card amber">
+    <div class="stat-label">Pending Dues</div>
+    <div class="stat-value amber mono" id="sDues">—</div>
+    <div class="stat-icon"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12,6 12,12 16,14"/></svg></div>
+  </div>
+  <div class="stat-card blue">
+    <div class="stat-label">Active Orders</div>
+    <div class="stat-value blue mono" id="sOrders">—</div>
+    <div class="stat-icon"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Recent Transactions</div>
+    <a href="/ledger" class="btn btn-ghost btn-sm">View All</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Description</th>
+          <th>Type</th>
+          <th style="text-align:right">Credit</th>
+          <th style="text-align:right">Debit</th>
+        </tr>
+      </thead>
+      <tbody id="recentTxns">
+        <tr><td colspan="5"><div class="empty-state"><p>Loading...</p></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadDashboard() {
+  const d = await api('/reports/dashboard');
+  const mo = d.month ? new Date(d.month + '-01').toLocaleDateString('en-IN',{month:'long',year:'numeric'}) : '';
+  document.getElementById('dashMonth').textContent = 'Current month: ' + mo;
+  document.getElementById('sIncome').textContent   = fmt(d.monthly_income);
+  document.getElementById('sExpenses').textContent = fmt(d.monthly_expenses);
+  document.getElementById('sDues').textContent     = fmt(d.total_dues);
+  document.getElementById('sOrders').textContent   = d.pending_orders;
+
+  const profit = d.monthly_profit;
+  const profitEl = document.getElementById('sProfit');
+  profitEl.textContent = fmt(profit);
+  if (profit >= 0) { profitEl.classList.add('green'); document.getElementById('profitCard').classList.replace('accent','green'); }
+  else             { profitEl.classList.add('red');   document.getElementById('profitCard').classList.replace('accent','red'); }
+
+  const tbody = document.getElementById('recentTxns');
+  if (!d.recent_transactions.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><p>No transactions yet.</p></div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = d.recent_transactions.map(t => `
+    <tr>
+      <td>${fmtDate(t.entry_date)}</td>
+      <td>${t.description || '—'}</td>
+      <td><span class="badge ${t.entry_type==='payment'?'badge-green':t.entry_type==='expense'?'badge-red':'badge-blue'}">${t.entry_type}</span></td>
+      <td class="text-right mono ${t.debit_credit==='credit'?'ledger-credit':'text-muted'}">${t.debit_credit==='credit'?fmt(t.amount):'—'}</td>
+      <td class="text-right mono ${t.debit_credit==='debit'?'ledger-debit':'text-muted'}">${t.debit_credit==='debit'?fmt(t.amount):'—'}</td>
+    </tr>
+  `).join('');
+}
+loadDashboard();
+</script>
+{% endblock %}

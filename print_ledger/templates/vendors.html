@@ -1,0 +1,101 @@
+{% extends 'base.html' %}
+{% block title %}Vendors{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-title">Vendors</div>
+    <div class="page-subtitle">Manage suppliers and service providers</div>
+  </div>
+  <button class="btn btn-primary" onclick="openAddVendor()">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    Add Vendor
+  </button>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>#</th><th>Vendor Name</th><th>Phone</th><th>Category</th><th>Actions</th></tr>
+      </thead>
+      <tbody id="vendorTable">
+        <tr><td colspan="5"><div class="empty-state"><p>Loading...</p></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadVendors() {
+  const vendors = await api('/vendors/');
+  const tbody = document.getElementById('vendorTable');
+  if (!vendors.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-state-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><p>No vendors yet.</p></div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = vendors.map(v => `
+    <tr>
+      <td class="mono text-muted">${v.vendor_id}</td>
+      <td>${v.name}</td>
+      <td>${v.phone||'—'}</td>
+      <td>${v.category?`<span class="badge badge-blue">${v.category}</span>`:'—'}</td>
+      <td>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-ghost btn-sm" onclick="editVendor(${v.vendor_id},'${v.name.replace(/'/g,"\\'")}','${v.phone||''}','${v.category||''}')">Edit</button>
+          <button class="btn btn-danger btn-sm" onclick="delVendor(${v.vendor_id},'${v.name.replace(/'/g,"\\'")}')">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function vendorForm(v={}) {
+  return `
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Vendor Name *</label><input class="form-control" id="vName" value="${v.name||''}" placeholder="e.g. Paper Mart"/></div>
+      <div class="form-group"><label class="form-label">Phone</label><input class="form-control" id="vPhone" value="${v.phone||''}" placeholder="9876543210"/></div>
+    </div>
+    <div class="form-group"><label class="form-label">Category</label>
+      <select class="form-control" id="vCat">
+        <option value="">Select category</option>
+        ${['Materials','Outsourcing','Services','Utilities','Transport','Other'].map(c=>`<option value="${c}" ${v.category===c?'selected':''}>${c}</option>`).join('')}
+      </select>
+    </div>
+    <div class="modal-footer" style="padding:16px 0 0">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" id="saveBtn">Save Vendor</button>
+    </div>`;
+}
+
+function openAddVendor() {
+  openModal('Add Vendor', vendorForm());
+  document.getElementById('saveBtn').onclick = async () => {
+    const name = document.getElementById('vName').value.trim();
+    if (!name) return toast('Name required', 'error');
+    await api('/vendors/', 'POST', { name, phone: document.getElementById('vPhone').value, category: document.getElementById('vCat').value });
+    closeModal(); toast('Vendor added!'); loadVendors();
+  };
+}
+
+function editVendor(id, name, phone, category) {
+  openModal('Edit Vendor', vendorForm({name, phone, category}));
+  document.getElementById('saveBtn').onclick = async () => {
+    const n = document.getElementById('vName').value.trim();
+    if (!n) return toast('Name required', 'error');
+    await api(`/vendors/${id}`, 'PUT', { name: n, phone: document.getElementById('vPhone').value, category: document.getElementById('vCat').value });
+    closeModal(); toast('Vendor updated!'); loadVendors();
+  };
+}
+
+function delVendor(id, name) {
+  confirmDelete(`Delete vendor <strong>${name}</strong>?`, async () => {
+    await api(`/vendors/${id}`, 'DELETE');
+    toast('Vendor deleted', 'info'); loadVendors();
+  });
+}
+
+loadVendors();
+</script>
+{% endblock %}

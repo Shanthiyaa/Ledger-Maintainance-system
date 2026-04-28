@@ -1,0 +1,15 @@
+# Database (don't upload your actual data)
+ledger.db
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environment
+venv/
+env/
+
+# OS files
+.DS_Store
+Thumbs.db

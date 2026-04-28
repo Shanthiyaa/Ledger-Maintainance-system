@@ -1,0 +1,96 @@
+{% extends 'base.html' %}
+{% block title %}Ledger{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-title">Central Ledger</div>
+    <div class="page-subtitle">All financial transactions — credits and debits</div>
+  </div>
+  <div style="display:flex;align-items:center;gap:12px">
+    <input type="month" class="form-control" id="filterMonth" onchange="loadLedger()" style="width:160px"/>
+    <button class="btn btn-ghost btn-sm" onclick="document.getElementById('filterMonth').value='';loadLedger()">All</button>
+  </div>
+</div>
+
+<div class="stat-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:24px">
+  <div class="stat-card green">
+    <div class="stat-label">Total Credits</div>
+    <div class="stat-value green mono" id="totalCredit">—</div>
+  </div>
+  <div class="stat-card red">
+    <div class="stat-label">Total Debits</div>
+    <div class="stat-value red mono" id="totalDebit">—</div>
+  </div>
+  <div class="stat-card accent" id="balCard">
+    <div class="stat-label">Net Balance</div>
+    <div class="stat-value mono" id="netBal">—</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Date</th>
+          <th>Description</th>
+          <th>Type</th>
+          <th style="text-align:right">Credit</th>
+          <th style="text-align:right">Debit</th>
+        </tr>
+      </thead>
+      <tbody id="ledgerTable">
+        <tr><td colspan="6"><div class="empty-state"><p>Loading...</p></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadLedger() {
+  const month = document.getElementById('filterMonth').value;
+  const url = month ? `/ledger/?month=${month}` : '/ledger/';
+  const data = await api(url);
+  const entries = data.entries;
+
+  // compute stats from this filtered set
+  let credit = 0, debit = 0;
+  entries.forEach(e => {
+    if (e.debit_credit === 'credit') credit += e.amount;
+    else debit += e.amount;
+  });
+  document.getElementById('totalCredit').textContent = fmt(credit);
+  document.getElementById('totalDebit').textContent  = fmt(debit);
+  const net = credit - debit;
+  const balEl = document.getElementById('netBal');
+  balEl.textContent = fmt(net);
+  balEl.className = `stat-value mono ${net >= 0 ? 'green' : 'red'}`;
+
+  const tbody = document.getElementById('ledgerTable');
+  if (!entries.length) {
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div><p>No transactions found.</p></div></td></tr>';
+    return;
+  }
+
+  const typeColors = { payment:'badge-green', expense:'badge-red', recurring:'badge-blue' };
+  tbody.innerHTML = entries.map(e => `
+    <tr>
+      <td class="mono text-muted" style="font-size:11px">${e.entry_id}</td>
+      <td style="white-space:nowrap">${fmtDate(e.entry_date)}</td>
+      <td>${e.description || '—'}</td>
+      <td><span class="badge ${typeColors[e.entry_type]||'badge-gray'}">${e.entry_type}</span></td>
+      <td class="text-right ${e.debit_credit==='credit'?'ledger-credit':'text-muted'}">${e.debit_credit==='credit'?fmt(e.amount):'—'}</td>
+      <td class="text-right ${e.debit_credit==='debit'?'ledger-debit':'text-muted'}">${e.debit_credit==='debit'?fmt(e.amount):'—'}</td>
+    </tr>
+  `).join('');
+}
+
+// Set current month as default
+const now = new Date();
+document.getElementById('filterMonth').value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+loadLedger();
+</script>
+{% endblock %}

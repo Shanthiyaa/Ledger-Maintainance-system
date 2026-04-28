@@ -1,0 +1,140 @@
+{% extends 'base.html' %}
+{% block title %}Expenses{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-title">Expenses</div>
+    <div class="page-subtitle">Track operational & material costs</div>
+  </div>
+  <button class="btn btn-primary" onclick="openAddExpense()">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    Add Expense
+  </button>
+</div>
+
+<div class="filters-bar">
+  <div class="form-group" style="margin:0;min-width:160px">
+    <input type="month" class="form-control" id="filterMonth" onchange="loadExpenses()"/>
+  </div>
+  <select class="form-control" id="filterCat" style="width:160px" onchange="loadExpenses()">
+    <option value="">All Categories</option>
+    <option>Materials</option><option>Outsourcing</option><option>Services</option>
+    <option>Utilities</option><option>Transport</option><option>general</option><option>Other</option>
+  </select>
+  <button class="btn btn-ghost btn-sm" onclick="clearFilters()">Clear</button>
+  <div style="margin-left:auto;font-family:var(--font-mono);font-size:13px;color:var(--text2)">
+    Total: <span id="expTotal" style="color:var(--red)">—</span>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Date</th><th>Description</th><th>Vendor</th><th>Category</th><th style="text-align:right">Amount</th><th>Action</th></tr>
+      </thead>
+      <tbody id="expTable">
+        <tr><td colspan="6"><div class="empty-state"><p>Loading...</p></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let vendors = [];
+async function init() {
+  vendors = await api('/vendors/');
+  // default to current month
+  const now = new Date();
+  document.getElementById('filterMonth').value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  loadExpenses();
+}
+
+async function loadExpenses() {
+  const month = document.getElementById('filterMonth').value;
+  const cat   = document.getElementById('filterCat').value;
+  let url = '/expenses/?';
+  if (month) url += `month=${month}&`;
+  if (cat)   url += `category=${cat}`;
+  const expenses = await api(url);
+  const tbody = document.getElementById('expTable');
+  let total = 0;
+  if (!expenses.length) {
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg></div><p>No expenses found.</p></div></td></tr>';
+    document.getElementById('expTotal').textContent = fmt(0);
+    return;
+  }
+  expenses.forEach(e => total += e.amount);
+  document.getElementById('expTotal').textContent = fmt(total);
+  const catColors = { Materials:'badge-blue', Outsourcing:'badge-purple', Services:'badge-accent', Utilities:'badge-amber', Transport:'badge-teal', general:'badge-gray', Other:'badge-gray' };
+  tbody.innerHTML = expenses.map(e => `
+    <tr>
+      <td>${fmtDate(e.expense_date)}</td>
+      <td>${e.description}</td>
+      <td>${e.vendor_name||'—'}</td>
+      <td><span class="badge ${catColors[e.category]||'badge-gray'}">${e.category}</span></td>
+      <td class="text-right mono text-red">${fmt(e.amount)}</td>
+      <td><button class="btn btn-danger btn-sm" onclick="delExpense(${e.expense_id})">Delete</button></td>
+    </tr>
+  `).join('');
+}
+
+function clearFilters() {
+  document.getElementById('filterMonth').value = '';
+  document.getElementById('filterCat').value = '';
+  loadExpenses();
+}
+
+function openAddExpense() {
+  const vOpts = vendors.map(v=>`<option value="${v.vendor_id}">${v.name}</option>`).join('');
+  openModal('Add Expense', `
+    <div class="form-group"><label class="form-label">Description *</label><input class="form-control" id="eDesc" placeholder="e.g. A3 Paper purchase"/></div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Amount *</label><input class="form-control" type="number" id="eAmt" placeholder="0.00" min="0.01" step="0.01"/></div>
+      <div class="form-group"><label class="form-label">Date</label><input type="date" class="form-control" id="eDate" value="${new Date().toISOString().split('T')[0]}"/></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Category</label>
+        <select class="form-control" id="eCat">
+          <option value="general">General</option>
+          <option value="Materials">Materials</option><option value="Outsourcing">Outsourcing</option>
+          <option value="Services">Services</option><option value="Utilities">Utilities</option>
+          <option value="Transport">Transport</option><option value="Other">Other</option>
+        </select></div>
+      <div class="form-group"><label class="form-label">Vendor (optional)</label>
+        <select class="form-control" id="eVendor"><option value="">No vendor</option>${vOpts}</select></div>
+    </div>
+    <div class="modal-footer" style="padding:16px 0 0">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveExpense()">Add Expense</button>
+    </div>
+  `);
+}
+
+async function saveExpense() {
+  const desc = document.getElementById('eDesc').value.trim();
+  const amt  = parseFloat(document.getElementById('eAmt').value);
+  if (!desc) return toast('Description required', 'error');
+  if (!amt || amt <= 0) return toast('Enter valid amount', 'error');
+  const vid = document.getElementById('eVendor').value;
+  await api('/expenses/', 'POST', {
+    description: desc, amount: amt,
+    expense_date: document.getElementById('eDate').value,
+    category: document.getElementById('eCat').value,
+    vendor_id: vid ? parseInt(vid) : null
+  });
+  closeModal(); toast('Expense added!'); loadExpenses();
+}
+
+async function delExpense(id) {
+  confirmDelete('Delete this expense? The ledger entry will also be removed.', async () => {
+    await api(`/expenses/${id}`, 'DELETE');
+    toast('Expense deleted', 'info'); loadExpenses();
+  });
+}
+
+init();
+</script>
+{% endblock %}

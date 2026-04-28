@@ -1,0 +1,321 @@
+{% extends 'base.html' %}
+{% block title %}Orders{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-title">Orders</div>
+    <div class="page-subtitle">Track print & design jobs</div>
+  </div>
+  <button class="btn btn-primary" onclick="openAddOrder()">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    New Order
+  </button>
+</div>
+
+<div class="status-tabs">
+  <button class="status-tab active" onclick="filterStatus('', this)">All</button>
+  <button class="status-tab" onclick="filterStatus('pending', this)">Pending</button>
+  <button class="status-tab" onclick="filterStatus('in_progress', this)">In Progress</button>
+  <button class="status-tab" onclick="filterStatus('completed', this)">Completed</button>
+  <button class="status-tab" onclick="filterStatus('delivered', this)">Delivered</button>
+  <button class="status-tab" onclick="filterStatus('cancelled', this)">Cancelled</button>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Customer</th>
+          <th>Order Date</th>
+          <th>Due Date</th>
+          <th>Status</th>
+          <th style="text-align:right">Amount</th>
+          <th style="text-align:right">Paid</th>
+          <th style="text-align:right">Balance</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="ordersTable">
+        <tr><td colspan="9"><div class="empty-state"><p>Loading...</p></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Order Detail Modal (wide) -->
+<div class="modal-overlay" id="detailOverlay" onclick="closeDetail()"></div>
+<div class="modal" id="detailModal" style="width:700px;max-width:calc(100vw - 40px)">
+  <div class="modal-header">
+    <h3 class="modal-title" id="detailTitle">Order Details</h3>
+    <button class="modal-close" onclick="closeDetail()">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
+  <div class="modal-body" id="detailBody"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let customers = [];
+let currentStatus = '';
+
+async function init() {
+  customers = await api('/customers/');
+  loadOrders();
+}
+
+async function loadOrders() {
+  const url = currentStatus ? `/orders/?status=${currentStatus}` : '/orders/';
+  const orders = await api(url);
+  const tbody = document.getElementById('ordersTable');
+  if (!orders.length) {
+    tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state"><div class="empty-state-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div><p>No orders found.</p></div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = orders.map(o => {
+    const bal = o.total_amount - o.paid_amount;
+    return `<tr>
+      <td class="mono text-muted">#${o.order_id}</td>
+      <td>${o.customer_name}</td>
+      <td>${fmtDate(o.order_date)}</td>
+      <td>${fmtDate(o.due_date)}</td>
+      <td>${statusBadge(o.status)}</td>
+      <td class="text-right mono">${fmt(o.total_amount)}</td>
+      <td class="text-right mono text-green">${fmt(o.paid_amount)}</td>
+      <td class="text-right mono ${bal>0?'text-red':''}">${fmt(bal)}</td>
+      <td>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-ghost btn-sm" onclick="viewOrder(${o.order_id})">View</button>
+          <button class="btn btn-danger btn-sm" onclick="delOrder(${o.order_id})">Del</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function filterStatus(s, btn) {
+  currentStatus = s;
+  document.querySelectorAll('.status-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  loadOrders();
+}
+
+function openAddOrder() {
+  const custOpts = customers.map(c => `<option value="${c.customer_id}">${c.name}</option>`).join('');
+  openModal('New Order', `
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Customer *</label>
+        <select class="form-control" id="oCustomer"><option value="">Select customer</option>${custOpts}</select></div>
+      <div class="form-group"><label class="form-label">Status</label>
+        <select class="form-control" id="oStatus">
+          <option value="pending">Pending</option>
+          <option value="in_progress">In Progress</option>
+        </select></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Order Date</label><input type="date" class="form-control" id="oDate" value="${new Date().toISOString().split('T')[0]}"/></div>
+      <div class="form-group"><label class="form-label">Due Date</label><input type="date" class="form-control" id="oDue"/></div>
+    </div>
+    <div class="form-group"><label class="form-label">Notes</label><input class="form-control" id="oNotes" placeholder="Optional notes"/></div>
+    <hr class="divider"/>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <label class="form-label" style="margin:0">Line Items</label>
+      <button class="btn btn-ghost btn-sm" type="button" onclick="addLineItem()">+ Add Item</button>
+    </div>
+    <table class="line-items-table" id="lineItems">
+      <thead><tr>
+        <th style="font-size:11px;color:var(--text3);padding:4px 8px">Description</th>
+        <th style="font-size:11px;color:var(--text3);padding:4px 8px">Qty</th>
+        <th style="font-size:11px;color:var(--text3);padding:4px 8px">Unit Price</th>
+        <th style="font-size:11px;color:var(--text3);padding:4px 8px">Subtotal</th>
+        <th></th>
+      </tr></thead>
+      <tbody id="lineItemsBody"></tbody>
+    </table>
+    <div style="text-align:right;margin-top:10px;font-family:var(--font-mono);font-size:14px;color:var(--text1)">
+      Total: <span id="orderTotal" style="color:var(--accent)">₹0.00</span>
+    </div>
+    <div class="modal-footer" style="padding:16px 0 0">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveOrder()">Create Order</button>
+    </div>
+  `);
+  addLineItem();
+}
+
+let itemCount = 0;
+function addLineItem() {
+  itemCount++;
+  const id = itemCount;
+  const row = document.createElement('tr');
+  row.id = `item_${id}`;
+  row.innerHTML = `
+    <td><input class="form-control desc-input" placeholder="e.g. Business Cards 500pcs" oninput="calcTotal()"/></td>
+    <td><input class="form-control num-input" type="number" value="1" min="1" oninput="calcTotal()"/></td>
+    <td><input class="form-control num-input" type="number" value="0" min="0" step="0.01" oninput="calcTotal()"/></td>
+    <td class="mono" id="sub_${id}" style="color:var(--text2);font-size:12px">₹0.00</td>
+    <td><button class="remove-item-btn" onclick="document.getElementById('item_${id}').remove();calcTotal()">✕</button></td>
+  `;
+  document.getElementById('lineItemsBody').appendChild(row);
+}
+
+function calcTotal() {
+  let total = 0;
+  document.querySelectorAll('#lineItemsBody tr').forEach(row => {
+    const inputs = row.querySelectorAll('input');
+    if (inputs.length < 3) return;
+    const qty = parseFloat(inputs[1].value)||0;
+    const price = parseFloat(inputs[2].value)||0;
+    const sub = qty * price;
+    total += sub;
+    const id = row.id.replace('item_','');
+    const subEl = document.getElementById('sub_'+id);
+    if (subEl) subEl.textContent = fmt(sub);
+  });
+  const el = document.getElementById('orderTotal');
+  if (el) el.textContent = fmt(total);
+}
+
+async function saveOrder() {
+  const cid = document.getElementById('oCustomer').value;
+  if (!cid) return toast('Select a customer', 'error');
+  const items = [];
+  let valid = true;
+  document.querySelectorAll('#lineItemsBody tr').forEach(row => {
+    const inputs = row.querySelectorAll('input');
+    if (inputs.length < 3) return;
+    const desc = inputs[0].value.trim();
+    if (!desc) { valid = false; return; }
+    items.push({ description: desc, quantity: parseInt(inputs[1].value)||1, unit_price: parseFloat(inputs[2].value)||0 });
+  });
+  if (!valid) return toast('Fill all item descriptions', 'error');
+  if (!items.length) return toast('Add at least one item', 'error');
+  await api('/orders/', 'POST', {
+    customer_id: parseInt(cid),
+    order_date: document.getElementById('oDate').value,
+    due_date: document.getElementById('oDue').value,
+    status: document.getElementById('oStatus').value,
+    notes: document.getElementById('oNotes').value,
+    items
+  });
+  closeModal(); toast('Order created!'); loadOrders();
+}
+
+async function viewOrder(id) {
+  const d = await api(`/orders/${id}`);
+  const o = d.order;
+  const bal = o.total_amount - o.paid_amount;
+  document.getElementById('detailTitle').textContent = `Order #${o.order_id} — ${o.customer_name}`;
+  document.getElementById('detailBody').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:18px">
+      <div><div class="stat-label">Status</div>${statusBadge(o.status)}</div>
+      <div><div class="stat-label">Order Date</div><span style="font-size:13px">${fmtDate(o.order_date)}</span></div>
+      <div><div class="stat-label">Due Date</div><span style="font-size:13px">${fmtDate(o.due_date)||'—'}</span></div>
+    </div>
+    ${o.notes?`<div style="background:var(--bg3);border-radius:6px;padding:10px 14px;font-size:13px;color:var(--text2);margin-bottom:18px">${o.notes}</div>`:''}
+    <div style="margin-bottom:4px;font-size:12px;font-weight:500;color:var(--text3);letter-spacing:.06em;text-transform:uppercase">Items</div>
+    <table style="width:100%;margin-bottom:16px">
+      <thead><tr>
+        <th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Unit Price</th><th style="text-align:right">Subtotal</th>
+      </tr></thead>
+      <tbody>${d.items.map(i=>`<tr><td>${i.description}</td><td class="text-right">${i.quantity}</td><td class="text-right mono">${fmt(i.unit_price)}</td><td class="text-right mono">${fmt(i.subtotal)}</td></tr>`).join('')}</tbody>
+    </table>
+    <div style="display:flex;justify-content:flex-end;gap:24px;font-family:var(--font-mono);font-size:13px;margin-bottom:20px">
+      <span>Total: <strong>${fmt(o.total_amount)}</strong></span>
+      <span style="color:var(--green)">Paid: <strong>${fmt(o.paid_amount)}</strong></span>
+      <span style="color:${bal>0?'var(--red)':'var(--green)'}">Balance: <strong>${fmt(bal)}</strong></span>
+    </div>
+    <hr class="divider"/>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+      <div style="font-size:12px;font-weight:500;color:var(--text3);letter-spacing:.06em;text-transform:uppercase">Payments</div>
+      ${bal>0?`<button class="btn btn-primary btn-sm" onclick="openAddPayment(${o.order_id})">+ Record Payment</button>`:'<span class="badge badge-green">Fully Paid</span>'}
+    </div>
+    <div id="paymentsList">${d.payments.length?d.payments.map(p=>`
+      <div class="payment-row">
+        <div>
+          <div style="font-size:13px;color:var(--text1)">${fmt(p.amount)}</div>
+          <div style="font-size:11px;color:var(--text3)">${fmtDate(p.payment_date)} · ${methodBadge(p.method)} ${p.reference?'· Ref: '+p.reference:''}</div>
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="delPayment(${p.payment_id},${o.order_id})">Del</button>
+      </div>`).join(''):'<p style="color:var(--text3);font-size:13px">No payments recorded.</p>'}
+    </div>
+    <hr class="divider"/>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
+      <select class="form-control" id="statusChange" style="width:180px">
+        <option value="pending" ${o.status==='pending'?'selected':''}>Pending</option>
+        <option value="in_progress" ${o.status==='in_progress'?'selected':''}>In Progress</option>
+        <option value="completed" ${o.status==='completed'?'selected':''}>Completed</option>
+        <option value="delivered" ${o.status==='delivered'?'selected':''}>Delivered</option>
+        <option value="cancelled" ${o.status==='cancelled'?'selected':''}>Cancelled</option>
+      </select>
+      <button class="btn btn-ghost btn-sm" onclick="updateStatus(${o.order_id})">Update Status</button>
+    </div>
+  `;
+  document.getElementById('detailModal').classList.add('open');
+  document.getElementById('detailOverlay').classList.add('open');
+}
+
+function closeDetail() {
+  document.getElementById('detailModal').classList.remove('open');
+  document.getElementById('detailOverlay').classList.remove('open');
+}
+
+async function updateStatus(id) {
+  const s = document.getElementById('statusChange').value;
+  await api(`/orders/${id}`, 'PUT', { status: s });
+  toast('Status updated!'); closeDetail(); loadOrders();
+}
+
+function openAddPayment(orderId) {
+  openModal('Record Payment', `
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Amount *</label><input class="form-control" type="number" id="pAmt" placeholder="0.00" min="0.01" step="0.01"/></div>
+      <div class="form-group"><label class="form-label">Date</label><input type="date" class="form-control" id="pDate" value="${new Date().toISOString().split('T')[0]}"/></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Method</label>
+        <select class="form-control" id="pMethod">
+          <option value="cash">Cash</option><option value="upi">UPI</option>
+          <option value="bank_transfer">Bank Transfer</option><option value="cheque">Cheque</option><option value="other">Other</option>
+        </select></div>
+      <div class="form-group"><label class="form-label">Reference</label><input class="form-control" id="pRef" placeholder="UTR / Cheque no."/></div>
+    </div>
+    <div class="modal-footer" style="padding:16px 0 0">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="savePayment(${orderId})">Record Payment</button>
+    </div>
+  `);
+}
+
+async function savePayment(orderId) {
+  const amt = parseFloat(document.getElementById('pAmt').value);
+  if (!amt || amt <= 0) return toast('Enter a valid amount', 'error');
+  await api('/payments/', 'POST', {
+    order_id: orderId, amount: amt,
+    payment_date: document.getElementById('pDate').value,
+    method: document.getElementById('pMethod').value,
+    reference: document.getElementById('pRef').value
+  });
+  closeModal(); toast('Payment recorded!'); viewOrder(orderId); loadOrders();
+}
+
+async function delPayment(pid, orderId) {
+  confirmDelete('Delete this payment? The ledger entry will also be removed.', async () => {
+    await api(`/payments/delete/${pid}`, 'DELETE');
+    toast('Payment deleted', 'info'); viewOrder(orderId); loadOrders();
+  });
+}
+
+async function delOrder(id) {
+  confirmDelete(`Delete Order #${id}? All items will be removed.`, async () => {
+    await api(`/orders/${id}`, 'DELETE');
+    toast('Order deleted', 'info'); loadOrders();
+  });
+}
+
+init();
+</script>
+{% endblock %}

@@ -1,0 +1,172 @@
+{% extends 'base.html' %}
+{% block title %}Recurring Expenses{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-title">Recurring Expenses</div>
+    <div class="page-subtitle">Fixed monthly costs — rent, salaries, utilities</div>
+  </div>
+  <div style="display:flex;gap:10px">
+    <button class="btn btn-ghost" onclick="openAddType()">+ New Type</button>
+    <button class="btn btn-primary" onclick="openLogMonth()">Log Monthly Expenses</button>
+  </div>
+</div>
+
+<div class="grid-2" style="margin-bottom:24px">
+  <div class="card">
+    <div class="card-header">
+      <div class="card-title">Expense Templates</div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>Default Amount</th><th>Frequency</th><th>Action</th></tr></thead>
+        <tbody id="typesTable"><tr><td colspan="4"><div class="empty-state"><p>Loading...</p></div></td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div class="card-title">Recent Logs</div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Period</th><th>Type</th><th style="text-align:right">Amount</th><th>Action</th></tr></thead>
+        <tbody id="logsTable"><tr><td colspan="4"><div class="empty-state"><p>Loading...</p></div></td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let recurTypes = [];
+
+async function load() {
+  [recurTypes] = await Promise.all([loadTypes(), loadLogs()]);
+}
+
+async function loadTypes() {
+  const types = await api('/recurring/types');
+  recurTypes = types;
+  const tbody = document.getElementById('typesTable');
+  if (!types.length) {
+    tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state"><p>No types defined.</p></div></td></tr>';
+    return types;
+  }
+  tbody.innerHTML = types.map(t => `
+    <tr>
+      <td>${t.name}</td>
+      <td class="mono">${fmt(t.default_amount)}</td>
+      <td><span class="freq-badge">${t.frequency}</span></td>
+      <td><button class="btn btn-danger btn-sm" onclick="delType(${t.type_id},'${t.name}')">Delete</button></td>
+    </tr>
+  `).join('');
+  return types;
+}
+
+async function loadLogs() {
+  const logs = await api('/recurring/logs');
+  const tbody = document.getElementById('logsTable');
+  if (!logs.length) {
+    tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state"><p>No logs yet.</p></div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = logs.slice(0,20).map(l => `
+    <tr>
+      <td>${fmtDate(l.period_date)}</td>
+      <td>${l.type_name}</td>
+      <td class="text-right mono text-red">${fmt(l.amount)}</td>
+      <td><button class="btn btn-danger btn-sm" onclick="delLog(${l.log_id})">Del</button></td>
+    </tr>
+  `).join('');
+}
+
+function openAddType() {
+  openModal('New Recurring Type', `
+    <div class="form-group"><label class="form-label">Name *</label><input class="form-control" id="tName" placeholder="e.g. Generator Fuel"/></div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Default Amount *</label><input class="form-control" type="number" id="tAmt" placeholder="0.00" min="1" step="0.01"/></div>
+      <div class="form-group"><label class="form-label">Frequency</label>
+        <select class="form-control" id="tFreq">
+          <option value="monthly">Monthly</option>
+          <option value="quarterly">Quarterly</option>
+          <option value="yearly">Yearly</option>
+        </select></div>
+    </div>
+    <div class="modal-footer" style="padding:16px 0 0">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveType()">Create Type</button>
+    </div>
+  `);
+}
+
+async function saveType() {
+  const name = document.getElementById('tName').value.trim();
+  const amt  = parseFloat(document.getElementById('tAmt').value);
+  if (!name) return toast('Name required', 'error');
+  if (!amt || amt <= 0) return toast('Enter valid amount', 'error');
+  await api('/recurring/types', 'POST', { name, default_amount: amt, frequency: document.getElementById('tFreq').value });
+  closeModal(); toast('Type created!'); loadTypes();
+}
+
+async function delType(id, name) {
+  confirmDelete(`Delete recurring type <strong>${name}</strong>?`, async () => {
+    await api(`/recurring/types/${id}`, 'DELETE');
+    toast('Type deleted', 'info'); loadTypes();
+  });
+}
+
+function openLogMonth() {
+  if (!recurTypes.length) return toast('No types defined yet', 'error');
+  const now = new Date();
+  const period = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
+  const rows = recurTypes.map(t => `
+    <div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)">
+      <label style="display:flex;align-items:center;gap:8px;flex:1;cursor:pointer">
+        <input type="checkbox" id="chk_${t.type_id}" checked style="accent-color:var(--accent)"/>
+        <span style="font-size:13px;color:var(--text1)">${t.name}</span>
+        <span class="freq-badge">${t.frequency}</span>
+      </label>
+      <input class="form-control" type="number" id="amt_${t.type_id}" value="${t.default_amount}" min="0.01" step="0.01" style="width:120px"/>
+    </div>
+  `).join('');
+  openModal('Log Monthly Expenses', `
+    <div class="form-group"><label class="form-label">Period Date</label>
+      <input type="date" class="form-control" id="logPeriod" value="${period}"/></div>
+    <div style="margin:16px 0">${rows}</div>
+    <div class="modal-footer" style="padding:16px 0 0">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveLogMonth()">Log Selected</button>
+    </div>
+  `);
+}
+
+async function saveLogMonth() {
+  const period = document.getElementById('logPeriod').value;
+  if (!period) return toast('Select a period date', 'error');
+  let count = 0;
+  for (const t of recurTypes) {
+    const chk = document.getElementById(`chk_${t.type_id}`);
+    if (!chk || !chk.checked) continue;
+    const amt = parseFloat(document.getElementById(`amt_${t.type_id}`).value);
+    if (!amt || amt <= 0) continue;
+    await api('/recurring/log', 'POST', { type_id: t.type_id, amount: amt, period_date: period });
+    count++;
+  }
+  closeModal();
+  toast(`${count} expense(s) logged!`);
+  loadLogs();
+}
+
+async function delLog(id) {
+  confirmDelete('Delete this recurring log entry?', async () => {
+    await api(`/recurring/logs/${id}`, 'DELETE');
+    toast('Log deleted', 'info'); loadLogs();
+  });
+}
+
+load();
+</script>
+{% endblock %}

@@ -1,0 +1,132 @@
+{% extends 'base.html' %}
+{% block title %}Customers{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-title">Customers</div>
+    <div class="page-subtitle">Manage client profiles and track balances</div>
+  </div>
+  <button class="btn btn-primary" onclick="openAddCustomer()">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    Add Customer
+  </button>
+</div>
+
+<div class="filters-bar">
+  <div class="search-input">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <input class="form-control" type="text" id="searchInput" placeholder="Search customers..." oninput="filterTable()"/>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Customer</th>
+          <th>Phone</th>
+          <th>Email</th>
+          <th>Orders</th>
+          <th style="text-align:right">Total Billed</th>
+          <th style="text-align:right">Paid</th>
+          <th style="text-align:right">Balance Due</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="custTable">
+        <tr><td colspan="9"><div class="empty-state"><p>Loading...</p></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allCustomers = [];
+
+async function loadCustomers() {
+  allCustomers = await api('/customers/');
+  renderTable(allCustomers);
+}
+
+function renderTable(data) {
+  const tbody = document.getElementById('custTable');
+  if (!data.length) {
+    tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state"><div class="empty-state-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg></div><p>No customers yet. Add your first customer.</p></div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = data.map(c => `
+    <tr>
+      <td class="mono text-muted">${c.customer_id}</td>
+      <td>${c.name}</td>
+      <td>${c.phone || '—'}</td>
+      <td>${c.email || '—'}</td>
+      <td><span class="badge badge-gray">${c.total_orders}</span></td>
+      <td class="text-right mono">${fmt(c.total_billed)}</td>
+      <td class="text-right mono text-green">${fmt(c.total_paid)}</td>
+      <td class="text-right mono ${c.balance_due>0?'text-red':''}">${fmt(c.balance_due)}</td>
+      <td>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-ghost btn-sm" onclick="editCustomer(${c.customer_id})">Edit</button>
+          <button class="btn btn-danger btn-sm" onclick="delCustomer(${c.customer_id},'${c.name}')">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function filterTable() {
+  const q = document.getElementById('searchInput').value.toLowerCase();
+  renderTable(allCustomers.filter(c =>
+    c.name.toLowerCase().includes(q) || (c.phone||'').includes(q) || (c.email||'').toLowerCase().includes(q)
+  ));
+}
+
+function customerForm(c={}) {
+  return `
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Full Name *</label><input class="form-control" id="fName" value="${c.name||''}" placeholder="e.g. Ravi Kumar"/></div>
+      <div class="form-group"><label class="form-label">Phone</label><input class="form-control" id="fPhone" value="${c.phone||''}" placeholder="9876543210"/></div>
+    </div>
+    <div class="form-group"><label class="form-label">Email</label><input class="form-control" id="fEmail" value="${c.email||''}" placeholder="email@example.com"/></div>
+    <div class="form-group"><label class="form-label">Address</label><input class="form-control" id="fAddr" value="${c.address||''}" placeholder="City, State"/></div>
+    <div class="modal-footer" style="padding:16px 0 0">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" id="saveBtn">Save Customer</button>
+    </div>`;
+}
+
+function openAddCustomer() {
+  openModal('Add Customer', customerForm());
+  document.getElementById('saveBtn').onclick = async () => {
+    const name = document.getElementById('fName').value.trim();
+    if (!name) return toast('Name is required', 'error');
+    await api('/customers/', 'POST', { name, phone: document.getElementById('fPhone').value, email: document.getElementById('fEmail').value, address: document.getElementById('fAddr').value });
+    closeModal(); toast('Customer added!'); loadCustomers();
+  };
+}
+
+async function editCustomer(id) {
+  const { customer } = await api(`/customers/${id}`);
+  openModal('Edit Customer', customerForm(customer));
+  document.getElementById('saveBtn').onclick = async () => {
+    const name = document.getElementById('fName').value.trim();
+    if (!name) return toast('Name is required', 'error');
+    await api(`/customers/${id}`, 'PUT', { name, phone: document.getElementById('fPhone').value, email: document.getElementById('fEmail').value, address: document.getElementById('fAddr').value });
+    closeModal(); toast('Customer updated!'); loadCustomers();
+  };
+}
+
+function delCustomer(id, name) {
+  confirmDelete(`Delete customer <strong>${name}</strong>? This cannot be undone.`, async () => {
+    await api(`/customers/${id}`, 'DELETE');
+    toast('Customer deleted', 'info'); loadCustomers();
+  });
+}
+
+loadCustomers();
+</script>
+{% endblock %}
